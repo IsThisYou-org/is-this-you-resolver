@@ -41,11 +41,6 @@ fail() {
 	printf 'FAIL  %s\n' "$*"
 }
 
-skip() {
-	skipped=$((skipped + 1))
-	printf 'SKIP  %s\n' "$*"
-}
-
 need_cmd() {
 	if ! command -v "$1" >/dev/null 2>&1
 	then
@@ -148,44 +143,6 @@ section_has_type() {
 		insec && $4 == typ { found = 0; exit }
 		END { exit found }
 	'
-}
-
-# Reference view of a deliberately broken DNSSEC zone.
-# Prints live, vanished, or noref.
-ref_dig() {
-	dig @"$1" "$2" A +time=3 +tries=1 +rec +notcp +nocmd +nostats
-}
-
-zone_reference() {
-	name=$1
-	saw_nx=0
-	saw_live=0
-	srv=
-	for srv in 1.1.1.1 8.8.8.8 9.9.9.9
-	do
-		ref=
-		ref=$(ref_dig "${srv}" "${name}" 2>&1) || true
-		rst=$(dig_header_status "${ref}")
-		case "${rst}" in
-		NXDOMAIN)
-			saw_nx=1
-			;;
-		"")
-			;;
-		*)
-			saw_live=1
-			;;
-		esac
-	done
-	if test "${saw_live}" = 1
-	then
-		printf '%s\n' live
-	elif test "${saw_nx}" = 1
-	then
-		printf '%s\n' vanished
-	else
-		printf '%s\n' noref
-	fi
 }
 
 http_get() {
@@ -341,43 +298,9 @@ else
 	printf '%s\n' "${out}" | sed 's/^/  /'
 fi
 
-# dnssec-failed.org and rhybar.cz are deliberately broken DNSSEC zones.
-# A validating resolver returns SERVFAIL. Pass when either does. Skip a
-# zone that has vanished, so one disappearance does not fail the run.
-servfail_n=0
-tested_n=0
-zone=
-for zone in dnssec-failed.org rhybar.cz
-do
-	require_stack
-	ref=$(zone_reference "${zone}")
-	case "${ref}" in
-	vanished)
-		skip "rd=1 ${zone} A (zone has vanished)"
-		continue
-		;;
-	esac
-	tested_n=$((tested_n + 1))
-	out=$(dig_query +nodnssec "${zone}" A 2>&1) || true
-	st=$(dig_header_status "${out}")
-	if test "${st}" = "SERVFAIL"
-	then
-		pass "rd=1 ${zone} A is SERVFAIL"
-		servfail_n=$((servfail_n + 1))
-	else
-		printf 'NOTE  rd=1 %s A status=%s (reference=%s)\n' "${zone}" "${st:-none}" "${ref}"
-		printf '%s\n' "${out}" | sed 's/^/  /'
-	fi
-done
-if test "${servfail_n}" -ge 1
-then
-	pass "at least one of dnssec-failed.org and rhybar.cz returned SERVFAIL"
-elif test "${tested_n}" -eq 0
-then
-	skip "broken DNSSEC zones (neither zone is published)"
-else
-	fail "neither dnssec-failed.org nor rhybar.cz returned SERVFAIL"
-fi
+# ci/icann.sh checks that a validating resolver returns SERVFAIL for a
+# deliberately broken DNSSEC name. This front end returns NOERROR for
+# those names, so that check stays on the icann profile.
 
 # DNS-over-HTTPS through json-doh-proxy (host port 8080).
 doh_deadline=$(( $(date +%s) + 30 ))
