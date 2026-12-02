@@ -1,10 +1,10 @@
 # Is This You resolver
 
-Docker Compose for the Is This You resolver and DNS-over-HTTPS stack. It runs published container images. It does not build them. The definition of `jamesstevens/is-this-you-icann-resolver` is in `is-this-you-icann-resolver/` so that directory can move into its own repository. This compose file only names the image.
+Docker Compose for the Is This You resolver and DNS-over-HTTPS stack. It runs container images. It does not build them. The Handshake full node image is not on Docker Hub yet, so CI builds that one from its repository before the handshake live checks. The definition of `jamesstevens/is-this-you-icann-resolver` is in `is-this-you-icann-resolver/` so that directory can move into its own repository. This compose file only names the image.
 
 | Service | Image | Profiles | Role |
 | --- | --- | --- | --- |
-| `handshake-full-node` | `jamesstevens/handshake-full-node` | `handshake`, `tls-handshake` | Handshake full node |
+| `is-this-you-hsd-full-node` | `jamesstevens/is-this-you-hsd-full-node` | `handshake`, `tls-handshake` | Handshake full node |
 | `ethereum-dns-gateway` | `jamesstevens/ethereum-dns-gateway` | `handshake`, `tls-handshake` | ENS names, UDP port 53 |
 | `handshake-volume-resolver` | `jamesstevens/handshake-volume-resolver` | `handshake`, `tls-handshake` | dnsdist, HAProxy, root_proxy, and one BIND process with two views |
 | `is-this-you-icann-resolver` | `jamesstevens/is-this-you-icann-resolver` | `icann`, `tls-icann` | Local ICANN root (Unbound) |
@@ -29,7 +29,7 @@ Compose does not tell a container which `--profile` flags were used, so there is
 | --- | --- | --- | --- | --- | --- |
 | `json` | `json-doh-proxy` | No | Lightest. No chain and no local copy of the root | A small site that wants the JSON API for ICANN names. Not a large site: with no `LOCAL_ICANN_ROOT`, `servers=icann-root` sends `rd=0` `do=1` queries straight to the roots `d`, `f`, `j` and `k` | The client's own validation |
 | `icann` | `is-this-you-icann-resolver` and `json-doh-proxy` | No | The root zone, a few tens of megabytes. No Handshake chain | Sites that want their own ICANN root and DNSSEC validation, without Handshake | DNSSEC, using the root trust anchor in `is-this-you-icann-resolver` |
-| `handshake` | `handshake-full-node`, `ethereum-dns-gateway`, `handshake-volume-resolver` and `json-doh-proxy` | Yes | About 45 to 50 GB for the Handshake chain | Operators who serve Handshake names | The trust anchor is the blockchain. Anyone validating independently needs their own full node / stack |
+| `handshake` | `is-this-you-hsd-full-node`, `ethereum-dns-gateway`, `handshake-volume-resolver` and `json-doh-proxy` | Yes | About 80 GB while the chain first synchronises, about 43 GB after compacttree | Operators who serve Handshake names | The trust anchor is the blockchain. Anyone validating independently needs their own full node / stack |
 | `tls-icann` | The `icann` stack plus easy-nginx | No | Same as `icann`, plus the nginx proxy | The `icann` case, when this host should terminate TLS | Same as `icann` |
 | `tls-handshake` | The `handshake` stack plus easy-nginx | Yes | Same as `handshake` | The `handshake` case, when this host should terminate TLS | Same as `handshake` |
 
@@ -83,13 +83,36 @@ handshake-volume-resolver PR #15 is not on `master` yet (`60ed633` on `dev`). It
 ## Requirements
 
 - Docker Engine with Compose v2
-- For the `handshake` profile, about 45 to 50 GB free for the Handshake chain, on the filesystem that holds the data directory (below). The `json` and `icann` profiles use very little disk
+- For the `handshake` profile, about 80 GB free while the chain first synchronises, on the filesystem that holds the data directory (below). After `hsd-rpc compacttree` the chain is about 43 GB. The `json` and `icann` profiles use very little disk
 - For the `handshake` and `icann` profiles, UDP and TCP port 53 free on the host. The `json` profile does not publish port 53
+- For `handshake` or `tls-handshake`, a local `jamesstevens/is-this-you-hsd-full-node` image until that tag exists on Docker Hub. See [Handshake full node image](#handshake-full-node-image)
 - For `tls-handshake` or `tls-icann`, TCP ports 80 and 443, and a PEM (below)
 
 `handshake-volume-resolver` and `is-this-you-icann-resolver` each transfer the ICANN root zone, so the host needs outbound DNS to those servers. The full node needs outbound access to the Handshake network. The gateway needs outbound HTTPS to its Ethereum RPC host. With both RPC variables empty, that host is `ethereum.publicnode.com`. Client networks often block or intercept outbound port 53; HTTPS / DoH is the reliable way to query this service.
 
 ## Run
+
+### Handshake full node image
+
+`jamesstevens/is-this-you-hsd-full-node` replaces `jamesstevens/handshake-full-node`. It is not on Docker Hub yet. Compose sets `pull_policy: if_not_present`, so a local image is used when one exists, and Compose pulls when the local image is absent.
+
+The source is <https://github.com/IsThisYou-org/is-this-you-hsd-full-node>. Until [pull request 1](https://github.com/IsThisYou-org/is-this-you-hsd-full-node/pull/1) merges, build branch `cursor/hsd-upstream-build-3923`. After it merges, build `master`. CI reads that branch from `HSD_FULL_NODE_REF` at the top of `.github/workflows/ci.yml`.
+
+```bash
+git clone --depth 1 --branch cursor/hsd-upstream-build-3923 \
+  https://github.com/IsThisYou-org/is-this-you-hsd-full-node.git
+cd is-this-you-hsd-full-node
+date +%Y%m%d.%H%M > build.txt
+docker build -t jamesstevens/is-this-you-hsd-full-node .
+```
+
+Do not commit `build.txt`. The Dockerfile copies it into the image. `./dkmk` in that repository tags the short name `is-this-you-hsd-full-node`, which this compose file does not use.
+
+The chain stays in `data/handshake-full-node` (or the same directory under `DATA_DIR`). That path is unchanged so an existing chain is reused. The container name is now `is-this-you-hsd-full-node`. Stop a container left over from the previous image before the first start, so two nodes do not open the same directory:
+
+```bash
+docker rm -f handshake-full-node
+```
 
 From this directory:
 
@@ -121,7 +144,7 @@ Host state for every container that needs a disk lives under one directory, `./d
 
 | Host path | Container | Mounted at |
 | --- | --- | --- |
-| `data/handshake-full-node` | `handshake-full-node` | `/opt/data` (chain in `hsd/`) |
+| `data/handshake-full-node` | `is-this-you-hsd-full-node` | `/opt/data` (chain in `hsd/`, owned by uid 850) |
 | `data/ethereum-dns-gateway` | `ethereum-dns-gateway` | `/opt/data` |
 | `data/handshake-volume-resolver` | `handshake-volume-resolver` | `/opt/data` |
 | `data/is-this-you-icann-resolver` | `is-this-you-icann-resolver` | `/opt/data` |
@@ -136,13 +159,13 @@ DATA_DIR=/srv/isthisyou docker compose up -d
 Logs:
 
 ```bash
-docker compose logs -f handshake-full-node
+docker compose logs -f is-this-you-hsd-full-node
 docker compose logs -f json-doh-proxy
 ```
 
 Logs follow the active profile, same as `up`. For json or icann, pass that `--profile`, or use `docker logs json-doh-proxy`.
 
-`handshake-volume-resolver` writes syslog to `logs/messages` inside its data directory (on the host: `data/handshake-volume-resolver/logs/messages`). `ethereum-dns-gateway`, `is-this-you-icann-resolver` and easy-nginx do the same under their own `data/` directories. `SYSLOG_STDOUT` is unset on the gateway and on `is-this-you-icann-resolver`, so they match the other services.
+`handshake-volume-resolver` writes syslog to `logs/messages` inside its data directory (on the host: `data/handshake-volume-resolver/logs/messages`). `is-this-you-hsd-full-node`, `ethereum-dns-gateway`, `is-this-you-icann-resolver` and easy-nginx do the same under their own `data/` directories. `SYSLOG_STDOUT` is unset on the full node, the gateway and `is-this-you-icann-resolver`, so they match the other services.
 
 A local check of classic DNS, once the root zone is loaded:
 
@@ -228,13 +251,17 @@ The same host directory is scratch space. The container creates directories ther
 
 | Mount under `./data` (or `DATA_DIR`) | Container path | Purpose |
 | --- | --- | --- |
-| `handshake-full-node/` | `/opt/data` | Handshake chain data, in `hsd/` inside that directory. Allow 45 to 50 GB. The container also writes `logs/` here. |
+| `handshake-full-node/` | `/opt/data` | Handshake chain data, in `hsd/` inside that directory. Allow about 80 GB for the first synchronisation, about 43 GB after compacttree. The container also writes `logs/` here. The directory name is still `handshake-full-node` so an existing chain is reused. |
 | `ethereum-dns-gateway/` | `/opt/data` | Gateway syslog, in `logs/`. |
 | `handshake-volume-resolver/` | `/opt/data` | Resolver state and syslog. Optional authoritative zones go in `auth_zones/`, one file per zone, file name equal to the zone name. handshake-volume-resolver PR #13 (merge `e7ccf5b`, 11 November 2026) fixed `start_named` so an empty `/opt/data/auth_zones` no longer loads a zone named `*`. The fix reaches Docker Hub `latest` only after that image is rebuilt and pushed. Until the published image includes the fix, create `auth_zones` only when it contains zone files. |
 | `is-this-you-icann-resolver/` | `/opt/data` | Chroot and zone file (`unbound/root.zone`), trust anchor, control socket, and syslog in `logs/`. Profile `icann` only. |
 | `easy-nginx/` | `/opt/data` | easy-nginx scratch space, `etc/nginx.input`, and `pems/`. Profiles `tls-handshake` and `tls-icann` only. |
 
-handshake-full-node stores the chain in `/opt/data/hsd` (`bin/run_hsd`; `master` and `dev` are both `42957c8`) and changes that directory's owner to the `hsd` user. `rd_bit_proxy` listens on port 53. hsd itself still uses a separate authoritative port (root zone only) and a recursive port; the proxy is how both are reached, split on the RD bit.
+`is-this-you-hsd-full-node` stores the chain in `/opt/data/hsd`. `start_hsd` creates that directory and changes its owner to user `hsd` (uid 850, gid 850), then runs hsd with `su-exec`. The container itself stays root: port 53 is bound as root, and `rd_bit_proxy` then drops to `daemon`. The root filesystem is read-only. `/run` and `/tmp` are symlinks to `/dev/shm`, so Compose sets `shm_size` to 256 MB and adds `NET_BIND_SERVICE`.
+
+`rd_bit_proxy` listens on port 53. RD=0 goes to hsd's authoritative port 5349. RD=1 goes to the resolver port 5350. Those two ports are not published on the host. hsd's HTTP API on 12037 stays on localhost inside the container and is not published. The image defines no HEALTHCHECK. A failed start does not exit: the script sleeps, and `ps` shows `sleep 1001` (hsd), `sleep 1002` (proxy binary missing) or `sleep 1003` (log directory). Compose marks the service healthy when `dig -s 127.0.0.1 . NS` inside the container is NOERROR with the `aa` flag. That answer is returned before the chain has finished synchronising. `handshake-volume-resolver` waits for that health check.
+
+hsd in this image is v8.0.0 (`9f013c1cb7f92edf94db69fbd69daf34adf655fb`). `start_hsd` always passes `--chain-migrate=4 --wallet-migrate=7`.
 
 ## Environment
 
@@ -242,12 +269,16 @@ Set here, so the services can reach each other:
 
 | Variable | Service | Value | Why |
 | --- | --- | --- | --- |
-| `HSD_MASTERS` | `handshake-volume-resolver` | `172.30.53.10` | Required list of Handshake nodes. `172.30.53.10` is `handshake-full-node`. No port is set, so root_proxy uses port 53, where `rd_bit_proxy` listens. |
+| `HSD_MASTERS` | `handshake-volume-resolver` | `172.30.53.10` | Required list of Handshake nodes. `172.30.53.10` is `is-this-you-hsd-full-node`. No port is set, so root_proxy uses port 53, where `rd_bit_proxy` listens. |
 | `ETH_MASTERS` | `handshake-volume-resolver` | `172.30.53.50` | ENS gateway addresses, separated by `;`. `172.30.53.50` is `ethereum-dns-gateway`. No port is set, so BIND uses UDP port 53. This builds the `eth.` static-stub. |
 | `DOH_SERVERS` | `json-doh-proxy` | `172.30.53.20` in `handshake`. `172.30.53.60` in `icann`. `https://dns.google/dns-query,https://cloudflare-dns.com/dns-query` in `json` | Where ordinary queries go. In `handshake`, `172.30.53.20` is `handshake-volume-resolver`. In `icann`, `172.30.53.60` is `is-this-you-icann-resolver`. In `json`, the two values are Google and Cloudflare DoH. |
 | `LOCAL_ICANN_ROOT` | `json-doh-proxy` | unset, except `172.30.53.60` in `icann` | Local root for `servers=icann-root`. Unset in `json` and `handshake`, so that parameter queries roots `d`, `f`, `j` and `k` with `rd=0` and `do=1`. Set in `icann` to the Unbound address. |
 | `ETH_RPC_URL` | `ethereum-dns-gateway` | empty unless set on the host | Optional JSON-RPC URL. When set, this wins. |
 | `ALCHEMY_API_CODE` | `ethereum-dns-gateway` | empty unless set on the host | Optional Alchemy key. Used when `ETH_RPC_URL` is empty. Calls go to `https://eth-mainnet.g.alchemy.com/v2/<key>`. |
+| `HSD_LOG_LEVEL` | `is-this-you-hsd-full-node` | empty unless set on the host | hsd log level. Empty keeps the image default `info`. |
+| `HSD_ADDITIONAL_PARAMS` | `is-this-you-hsd-full-node` | empty unless set on the host | Extra hsd arguments. Empty keeps `--no-sig0 --no-wallet`. A set value replaces that pair, so repeat either flag in the value when you still want it. `start_hsd` always adds the migrate flags as well. |
+| `SYSLOG_SERVER` | `is-this-you-hsd-full-node` | empty unless set on the host | `<host[:port]>`. Checked first. Empty leaves syslog on the data volume. |
+| `SYSLOG_STDOUT` | `is-this-you-hsd-full-node` | empty unless set on the host | `Y` writes syslog to stdout. Used only when `SYSLOG_SERVER` is empty. |
 
 If `ETH_RPC_URL` and `ALCHEMY_API_CODE` are both empty, the gateway uses `https://ethereum.publicnode.com`.
 
@@ -255,7 +286,6 @@ The network `resolver` is `172.30.53.0/24`. root_proxy (`HSD_MASTERS`) accepts n
 
 Left at the image defaults, and documented by those READMEs:
 
-- `HSD_LOG_LEVEL` (default `info`) and `HSD_ADDITIONAL_PARAMS` (default `--no-sig0 --no-wallet`, plus the migrate flags in `run_hsd`). The handshake-full-node syslog script reads `SYSLOG_SERVER` and `SYSLOG_STDOUT`; with both unset, logs go to `/opt/data/logs/messages` (`data/handshake-full-node/logs/messages` on the host).
 - `DOH_SESSIONS` (json-doh-proxy worker count)
 - `DNSDIST_STATS_KEY` and `DNSDIST_STATS_ACL` — set both to open dnsdist metrics on port 8083. This file does not choose a password.
 - `SYSLOG_STDOUT` and `SYSLOG_SERVER` on the gateway and on `is-this-you-icann-resolver`. Both stay unset, so logs go to `/opt/data/logs/messages`.
@@ -284,10 +314,16 @@ The gateway's UDP port 53 is not published. Only BIND on the `resolver` network 
 
 Host port 8080 stays published in `tls-handshake` and `tls-icann`. Port 8081 stays published in `tls-handshake`. easy-nginx uses host ports 80 and 443. Limit 8080 and 8081 to the external TLS shedder, with a security group or the equivalent.
 
-Handshake peer port 12038 is not published by `compose.yaml`. The node still syncs over outbound connections. Without inbound 12038 it is a private node, not a public one. To run a public node, publish `12038/tcp` on `handshake-full-node` and open it in the firewall.
+Handshake peer port 12038 is not published by `compose.yaml`. The node still synchronises over outbound connections. Without inbound 12038 it is a private node, not a public one. To run a public node, publish `12038/tcp` on `is-this-you-hsd-full-node` and open it in the firewall. Ports 5349 and 5350 stay inside the container. Clients reach the node through `rd_bit_proxy` on the `resolver` network, port 53.
 
 Containers use `restart: unless-stopped`. The component `dkrun` scripts are interactive and do not set a restart policy.
 
 ## Continuous integration
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on push and on pull request. The job sets `COMPOSE_PROFILES=icann`, which replaces the `handshake` value in `.env`, and starts that profile only. There is no Handshake node and no TLS. It pulls the published images named in `compose.yaml` and checks classic DNS on port 53, DNS-over-HTTPS on port 8080, and the Unbound Prometheus metrics on `127.0.0.1:9167`. The hosted runner's `systemd-resolved` stub holds port 53, so the job turns that stub off before publishing the port. Each image is tested in its own repository.
+GitHub Actions (`.github/workflows/ci.yml`) runs on push and on pull request. Two jobs replace `COMPOSE_PROFILES` from `.env`.
+
+The icann job sets `COMPOSE_PROFILES=icann`. There is no Handshake node and no TLS. It pulls the published images named in `compose.yaml` and checks classic DNS on port 53, DNS-over-HTTPS on port 8080, and the Unbound Prometheus metrics on `127.0.0.1:9167`.
+
+The handshake job sets `COMPOSE_PROFILES=handshake`. There is no TLS. `jamesstevens/is-this-you-hsd-full-node` is not on Docker Hub, so the job clones `HSD_FULL_NODE_REPO` at `HSD_FULL_NODE_REF`, writes `build.txt` with `date +%Y%m%d.%H%M` in that clone, and builds the image under the Hub name. The image stays on the runner. The job then pulls the other published images and runs live checks against the full profile: an RD=0 root NS answer from the full node, classic DNS on port 53, DNSSEC, and DNS-over-HTTPS on port 8080. Handshake names wait for a synchronised chain, so those queries are left out of CI. `HSD_FULL_NODE_REF` is `cursor/hsd-upstream-build-3923` until pull request 1 merges, then `master`.
+
+The hosted runner's `systemd-resolved` stub holds port 53, so each job turns that stub off before publishing the port. Each other image is tested in its own repository.

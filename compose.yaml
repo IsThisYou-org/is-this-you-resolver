@@ -21,19 +21,51 @@ networks:
         - subnet: 172.30.53.0/24
 
 services:
-  handshake-full-node:
+  # Image: jamesstevens/is-this-you-hsd-full-node
+  # Source: https://github.com/IsThisYou-org/is-this-you-hsd-full-node
+  # Not on Docker Hub yet. CI builds HSD_FULL_NODE_REF (see ci.yml).
+  is-this-you-hsd-full-node:
     profiles: ["handshake", "tls-handshake"]
-    image: jamesstevens/handshake-full-node
-    container_name: handshake-full-node
+    image: jamesstevens/is-this-you-hsd-full-node
+    # Pull only when no local image is present. Compose reports this as "missing".
+    pull_policy: if_not_present
+    container_name: is-this-you-hsd-full-node
     read_only: true
+    # /run and /tmp are symlinks to /dev/shm.
+    shm_size: 256mb
+    # Port 53 is bound as root. rd_bit_proxy then drops to daemon.
+    cap_add:
+      - NET_BIND_SERVICE
     restart: unless-stopped
     networks:
       resolver:
         ipv4_address: 172.30.53.10
-    # Chain in /opt/data/hsd, syslog in /opt/data/logs.
+    # Empty when the host does not set them, so the image defaults apply.
+    # A set HSD_ADDITIONAL_PARAMS replaces --no-sig0 --no-wallet.
+    environment:
+      HSD_LOG_LEVEL: "${HSD_LOG_LEVEL:-}"
+      HSD_ADDITIONAL_PARAMS: "${HSD_ADDITIONAL_PARAMS:-}"
+      SYSLOG_SERVER: "${SYSLOG_SERVER:-}"
+      SYSLOG_STDOUT: "${SYSLOG_STDOUT:-}"
+    # Chain in /opt/data/hsd, owned by user hsd (uid 850, gid 850).
+    # Syslog in /opt/data/logs unless a syslog variable above is set.
+    # The host directory name is unchanged so an existing chain is reused.
     # DATA_DIR moves the whole host tree, including this directory.
     volumes:
       - ${DATA_DIR:-./data}/handshake-full-node:/opt/data
+    # The image defines no HEALTHCHECK. A failed start sleeps instead of
+    # exiting: 1001 hsd, 1002 proxy binary missing, 1003 log directory.
+    # Ready means an RD=0 query for the root NS is NOERROR with aa.
+    # That answer does not wait for the chain to finish synchronising.
+    healthcheck:
+      # $$ is Compose's escape for a single $ in the container shell.
+      test:
+        - CMD-SHELL
+        - out=$$(/usr/local/bin/dig -s 127.0.0.1 . NS) || true; printf '%s\n' "$$out" | grep -q NOERROR && printf '%s\n' "$$out" | grep -q aa
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
 
   ethereum-dns-gateway:
     profiles: ["handshake", "tls-handshake"]
@@ -65,8 +97,10 @@ services:
         soft: 15000
         hard: 15000
     depends_on:
-      - handshake-full-node
-      - ethereum-dns-gateway
+      is-this-you-hsd-full-node:
+        condition: service_healthy
+      ethereum-dns-gateway:
+        condition: service_started
     networks:
       resolver:
         ipv4_address: 172.30.53.20
