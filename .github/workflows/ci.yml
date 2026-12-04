@@ -1,15 +1,22 @@
 name: CI
 
-# Compose wiring for the icann profile only. That mode has no Handshake
-# node and no TLS. .env sets COMPOSE_PROFILES=handshake; a --profile
-# flag, or COMPOSE_PROFILES in the environment, replaces that list.
-# This job sets COMPOSE_PROFILES=icann so up, ps, logs and down all
-# stay on that mode.
+# Two compose jobs.
 #
-# Images are the published Docker Hub tags named in compose.yaml.
-# This job does not build an image, so it does not write build.txt.
-# A local image build must run `date +%Y%m%d.%H%M > build.txt` first.
-# build.txt is gitignored and must not be committed.
+# icann uses the published images only. That mode has no Handshake
+# node and no TLS.
+#
+# handshake is the full Handshake profile, without TLS. The full node
+# image is not on Docker Hub yet, so that job builds it before the
+# live checks. HSD_FULL_NODE_REF below is the git branch to build.
+# It tracks https://github.com/IsThisYou-org/is-this-you-hsd-full-node/pull/1
+# Set it to master once that pull request has merged.
+#
+# .env sets COMPOSE_PROFILES=handshake. Each job sets COMPOSE_PROFILES
+# itself, which replaces that list.
+#
+# build.txt is written only inside the cloned full-node tree, with
+# `date +%Y%m%d.%H%M > build.txt`, and is never committed.
+# A local image build must do the same before docker build.
 
 on:
   push:
@@ -17,6 +24,11 @@ on:
 
 permissions:
   contents: read
+
+# Change this branch when the full node pull request merges.
+env:
+  HSD_FULL_NODE_REF: cursor/hsd-upstream-build-3923
+  HSD_FULL_NODE_REPO: https://github.com/IsThisYou-org/is-this-you-hsd-full-node.git
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -34,7 +46,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y shellcheck
 
       - name: Shellcheck
-        run: shellcheck ci/icann.sh
+        run: shellcheck ci/icann.sh ci/handshake.sh
 
       - name: actionlint
         run: |
@@ -99,6 +111,93 @@ jobs:
 
       - name: Live checks
         run: ./ci/icann.sh
+
+      - name: Compose logs
+        if: failure() || cancelled()
+        run: |
+          docker compose ps -a || true
+          docker compose logs || true
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down --remove-orphans || true
+
+  handshake:
+    name: handshake profile, no TLS
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROFILES: handshake
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dig
+        run: sudo apt-get update && sudo apt-get install -y bind9-dnsutils
+
+      - name: Build the Handshake full node
+        run: |
+          set -eu
+          GIT_TERMINAL_PROMPT=0 git clone --depth 1 --branch "${HSD_FULL_NODE_REF}" \
+            "${HSD_FULL_NODE_REPO}" /tmp/is-this-you-hsd-full-node
+          cd /tmp/is-this-you-hsd-full-node
+          # The Dockerfile copies build.txt. Do not commit it.
+          date +%Y%m%d.%H%M > build.txt
+          docker build -t jamesstevens/is-this-you-hsd-full-node .
+
+      - name: Start the handshake profile
+        run: |
+          set -eu
+          services=$(docker compose config --services | LC_ALL=C sort)
+          printf 'Services:\n%s\n' "${services}"
+          expected=$(printf '%s\n' \
+            ethereum-dns-gateway \
+            handshake-volume-resolver \
+            is-this-you-hsd-full-node \
+            json-doh-proxy | LC_ALL=C sort)
+          if test "${services}" != "${expected}"
+          then
+            printf 'The handshake profile selected unexpected services\n' >&2
+            exit 1
+          fi
+          # The full node image is local. Do not pull it: it is not on Docker Hub.
+          docker compose pull \
+            ethereum-dns-gateway \
+            handshake-volume-resolver \
+            json-doh-proxy || {
+            sleep 15
+            docker compose pull \
+              ethereum-dns-gateway \
+              handshake-volume-resolver \
+              json-doh-proxy
+          }
+          # ubuntu-latest is Ubuntu 26.04. systemd-resolved's stub listens
+          # on 127.0.0.53:53 and 127.0.0.54:53, and a publish of 0.0.0.0:53
+          # then fails with "address already in use". Turn the stub off.
+          # Host lookups stay on resolved's upstream file. Images are
+          # already pulled, so this does not depend on the stub.
+          if sudo ss -H -lntu 'sport = :53' | grep -q .
+          then
+            printf 'Port 53 is in use on the runner:\n'
+            sudo ss -lptnu 'sport = :53' || true
+            sudo mkdir -p /etc/systemd/resolved.conf.d
+            printf '[Resolve]\nDNSStubListener=no\n' | sudo tee /etc/systemd/resolved.conf.d/no-stub.conf >/dev/null
+            if test -e /run/systemd/resolve/resolv.conf
+            then
+              sudo ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
+            fi
+            sudo systemctl restart systemd-resolved
+          fi
+          if sudo ss -H -lntu 'sport = :53' | grep -q .
+          then
+            printf 'Port 53 is still in use; the handshake profile cannot publish it\n' >&2
+            sudo ss -lptnu 'sport = :53' || true
+            exit 1
+          fi
+          docker compose up -d
+          docker compose ps -a
+
+      - name: Live checks
+        run: ./ci/handshake.sh
 
       - name: Compose logs
         if: failure() || cancelled()

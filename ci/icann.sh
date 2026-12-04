@@ -82,7 +82,8 @@ require_container() {
 }
 
 require_stack() {
-	if docker inspect handshake-full-node >/dev/null 2>&1 \
+	if docker inspect is-this-you-hsd-full-node >/dev/null 2>&1 \
+		|| docker inspect handshake-full-node >/dev/null 2>&1 \
 		|| docker inspect handshake-volume-resolver >/dev/null 2>&1 \
 		|| docker inspect ethereum-dns-gateway >/dev/null 2>&1 \
 		|| docker inspect easy-nginx >/dev/null 2>&1
