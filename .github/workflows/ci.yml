@@ -7,9 +7,7 @@ name: CI
 #
 # handshake is the full Handshake profile, without TLS. The full node
 # image is not on Docker Hub yet, so that job builds it before the
-# live checks. HSD_FULL_NODE_REF below is the git branch to build.
-# It tracks https://github.com/IsThisYou-org/is-this-you-hsd-full-node/pull/1
-# Set it to master once that pull request has merged.
+# live checks. HSD_FULL_NODE_REF below is the git branch that is built.
 #
 # .env sets COMPOSE_PROFILES=handshake. Each job sets COMPOSE_PROFILES
 # itself, which replaces that list.
@@ -27,7 +25,7 @@ permissions:
 
 # Change this branch when the full node pull request merges.
 env:
-  HSD_FULL_NODE_REF: cursor/hsd-upstream-build-3923
+  HSD_FULL_NODE_REF: master
   HSD_FULL_NODE_REPO: https://github.com/IsThisYou-org/is-this-you-hsd-full-node.git
 
 concurrency:
