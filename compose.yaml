@@ -56,6 +56,7 @@ services:
     # exiting: 1001 hsd, 1002 proxy binary missing, 1003 log directory.
     # Ready means an RD=0 query for the root NS is NOERROR with aa.
     # That answer does not wait for the chain to finish synchronising.
+    # No other service waits on this result.
     healthcheck:
       # $$ is Compose's escape for a single $ in the container shell.
       test:
@@ -95,9 +96,11 @@ services:
       nofile:
         soft: 15000
         hard: 15000
+    # Start alongside the full node. Waiting for service_healthy holds
+    # this container, and json-doh-proxy behind it, until hsd answers.
+    # BIND already serves ICANN names from the root zone during that load.
+    # The full node health check stays on is-this-you-hsd-full-node.
     depends_on:
-      is-this-you-hsd-full-node:
-        condition: service_healthy
       ethereum-dns-gateway:
         condition: service_started
     networks:
