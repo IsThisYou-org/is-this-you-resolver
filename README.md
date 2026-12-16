@@ -124,7 +124,7 @@ docker compose --profile tls-handshake up -d
 
 The other modes are in [Modes](#modes).
 
-Handshake names wait until the full node has caught up with the chain. ICANN answers in that profile wait until BIND has loaded the root zone. In the `icann` profile they wait until Unbound has loaded its `auth-zone`.
+`handshake-volume-resolver` starts with the full node. It does not wait for that node to become healthy, so ICANN names BIND already holds can be answered while hsd is still loading the chain. Handshake names wait until the full node has caught up with the chain. ICANN answers in that profile wait until BIND has loaded the root zone. In the `icann` profile they wait until Unbound has loaded its `auth-zone`.
 
 To stop, without deleting the chain data:
 
@@ -255,7 +255,7 @@ The same host directory is scratch space. The container creates directories ther
 
 `is-this-you-hsd-full-node` stores the chain in `/opt/data/hsd`. `start_hsd` creates that directory and changes its owner to user `hsd` (uid 850, gid 850), then runs hsd with `su-exec`. The container itself stays root: port 53 is bound as root, and `rd_bit_proxy` then drops to `daemon`. The root filesystem is read-only. `/run` and `/tmp` are symlinks to `/dev/shm`, so Compose sets `shm_size` to 256 MB and adds `NET_BIND_SERVICE`.
 
-`rd_bit_proxy` listens on port 53. RD=0 goes to hsd's authoritative port 5349. RD=1 goes to the resolver port 5350. Those two ports are not published on the host. hsd's HTTP API on 12037 stays on localhost inside the container and is not published. The image defines no HEALTHCHECK. A failed start does not exit: the script sleeps, and `ps` shows `sleep 1001` (hsd), `sleep 1002` (proxy binary missing) or `sleep 1003` (log directory). Compose marks the service healthy when `dig -s 127.0.0.1 . NS` inside the container is NOERROR with the `aa` flag. That answer is returned before the chain has finished synchronising. `handshake-volume-resolver` waits for that health check.
+`rd_bit_proxy` listens on port 53. RD=0 goes to hsd's authoritative port 5349. RD=1 goes to the resolver port 5350. Those two ports are not published on the host. hsd's HTTP API on 12037 stays on localhost inside the container and is not published. The image defines no HEALTHCHECK. A failed start does not exit: the script sleeps, and `ps` shows `sleep 1001` (hsd), `sleep 1002` (proxy binary missing) or `sleep 1003` (log directory). Compose marks the service healthy when `dig -s 127.0.0.1 . NS` inside the container is NOERROR with the `aa` flag. That answer is returned before the chain has finished synchronising. The health check stays on the full node. `handshake-volume-resolver` does not wait for it. It starts while hsd is still loading, so BIND can answer ICANN names it already holds.
 
 hsd in this image is v8.0.0 (`9f013c1cb7f92edf94db69fbd69daf34adf655fb`). `start_hsd` always passes `--chain-migrate=4 --wallet-migrate=7`.
 
