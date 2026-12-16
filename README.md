@@ -108,11 +108,7 @@ docker build -t jamesstevens/is-this-you-hsd-full-node .
 
 Do not commit `build.txt`. The Dockerfile copies it into the image. `./dkmk` in that repository tags the short name `is-this-you-hsd-full-node`, which this compose file does not use.
 
-The chain stays in `data/handshake-full-node` (or the same directory under `DATA_DIR`). That path is unchanged so an existing chain is reused. The container name is now `is-this-you-hsd-full-node`. Stop a container left over from the previous image before the first start, so two nodes do not open the same directory:
-
-```bash
-docker rm -f handshake-full-node
-```
+The chain stays in `data/is-this-you-hsd-full-node` (or the same directory under `DATA_DIR`).
 
 From this directory:
 
@@ -138,13 +134,13 @@ docker compose down
 
 `down` stops the services in the active profile. After `--profile json` or `--profile icann`, pass that same profile (or the same `COMPOSE_PROFILES` value) so those containers are included. A plain `docker compose down` follows `.env`, which is `handshake`.
 
-That leaves the host directories in place. Deleting `data/handshake-full-node` (or the same directory under `DATA_DIR`) makes the node fetch the chain again.
+That leaves the host directories in place. Deleting `data/is-this-you-hsd-full-node` (or the same directory under `DATA_DIR`) makes the node fetch the chain again.
 
 Host state for every container that needs a disk lives under one directory, `./data` by default:
 
 | Host path | Container | Mounted at |
 | --- | --- | --- |
-| `data/handshake-full-node` | `is-this-you-hsd-full-node` | `/opt/data` (chain in `hsd/`, owned by uid 850) |
+| `data/is-this-you-hsd-full-node` | `is-this-you-hsd-full-node` | `/opt/data` (chain in `hsd/`, owned by uid 850) |
 | `data/ethereum-dns-gateway` | `ethereum-dns-gateway` | `/opt/data` |
 | `data/handshake-volume-resolver` | `handshake-volume-resolver` | `/opt/data` |
 | `data/is-this-you-icann-resolver` | `is-this-you-icann-resolver` | `/opt/data` |
@@ -251,7 +247,7 @@ The same host directory is scratch space. The container creates directories ther
 
 | Mount under `./data` (or `DATA_DIR`) | Container path | Purpose |
 | --- | --- | --- |
-| `handshake-full-node/` | `/opt/data` | Handshake chain data, in `hsd/` inside that directory. Allow about 80 GB for the first synchronisation, about 43 GB after compacttree. The container also writes `logs/` here. The directory name is still `handshake-full-node` so an existing chain is reused. |
+| `is-this-you-hsd-full-node/` | `/opt/data` | Handshake chain data, in `hsd/` inside that directory. Allow about 80 GB for the first synchronisation, about 43 GB after compacttree. The container also writes `logs/` here. |
 | `ethereum-dns-gateway/` | `/opt/data` | Gateway syslog, in `logs/`. |
 | `handshake-volume-resolver/` | `/opt/data` | Resolver state and syslog. Optional authoritative zones go in `auth_zones/`, one file per zone, file name equal to the zone name. handshake-volume-resolver PR #13 (merge `e7ccf5b`, 11 November 2026) fixed `start_named` so an empty `/opt/data/auth_zones` no longer loads a zone named `*`. The fix reaches Docker Hub `latest` only after that image is rebuilt and pushed. Until the published image includes the fix, create `auth_zones` only when it contains zone files. |
 | `is-this-you-icann-resolver/` | `/opt/data` | Chroot and zone file (`unbound/root.zone`), trust anchor, control socket, and syslog in `logs/`. Profile `icann` only. |

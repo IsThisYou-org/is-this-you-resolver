@@ -49,10 +49,9 @@ services:
       SYSLOG_STDOUT: "${SYSLOG_STDOUT:-}"
     # Chain in /opt/data/hsd, owned by user hsd (uid 850, gid 850).
     # Syslog in /opt/data/logs unless a syslog variable above is set.
-    # The host directory name is unchanged so an existing chain is reused.
     # DATA_DIR moves the whole host tree, including this directory.
     volumes:
-      - ${DATA_DIR:-./data}/handshake-full-node:/opt/data
+      - ${DATA_DIR:-./data}/is-this-you-hsd-full-node:/opt/data
     # The image defines no HEALTHCHECK. A failed start sleeps instead of
     # exiting: 1001 hsd, 1002 proxy binary missing, 1003 log directory.
     # Ready means an RD=0 query for the root NS is NOERROR with aa.
