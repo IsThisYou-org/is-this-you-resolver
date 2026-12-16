@@ -95,9 +95,12 @@ services:
       nofile:
         soft: 15000
         hard: 15000
+    # The full node only has to be running. BIND answers ICANN names it
+    # already holds while hsd is still loading the chain. The full node
+    # health check stays on that service.
     depends_on:
       is-this-you-hsd-full-node:
-        condition: service_healthy
+        condition: service_started
       ethereum-dns-gateway:
         condition: service_started
     networks:

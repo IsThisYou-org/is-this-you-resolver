@@ -5,9 +5,12 @@
 # in .env. The same selection is `docker compose --profile handshake`.
 #
 # The full node image is not on Docker Hub. CI builds it before this
-# script runs. Handshake names are not queried: the chain is still
-# synchronising. The front door is still checked for ICANN names, and
-# the full node is checked for an RD=0 root NS answer.
+# script runs. handshake-volume-resolver starts when the full node
+# container is running, so BIND can answer ICANN names while hsd is
+# still loading the chain. The full node health check stays. Handshake
+# names are not queried: the chain is still synchronising. The front
+# door is still checked for ICANN names, and the full node is checked
+# for an RD=0 root NS answer.
 #
 # The stack must already be up. If a container has exited or is
 # unhealthy, this prints `docker compose ps` and `docker compose logs`
@@ -196,6 +199,29 @@ need_cmd python3
 need_cmd docker
 
 require_stack
+
+# The volume resolver starts when the full node container is running.
+# The full node health check remains on that service.
+config_file=$(mktemp)
+docker compose config --format json > "${config_file}"
+if ! python3 - "${config_file}" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+dep = doc["services"]["handshake-volume-resolver"]["depends_on"]["is-this-you-hsd-full-node"]
+cond = dep.get("condition")
+if cond != "service_started":
+    sys.stderr.write("handshake-volume-resolver full-node condition is %r\n" % (cond,))
+    sys.exit(1)
+health = doc["services"]["is-this-you-hsd-full-node"].get("healthcheck") or {}
+if not health or health.get("disable"):
+    sys.stderr.write("is-this-you-hsd-full-node healthcheck is missing\n")
+    sys.exit(1)
+PY
+then
+	rm -f "${config_file}"
+	fail_fast "handshake-volume-resolver full-node start condition"
+fi
+rm -f "${config_file}"
 
 printf 'Waiting up to %ss for the full node proxy to answer . NS\n' "${NODE_WAIT_SECONDS}"
 start=$(date +%s)
