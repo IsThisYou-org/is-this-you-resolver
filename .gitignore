@@ -17,5 +17,5 @@ is-this-you-icann-resolver/build.txt
 is-this-you-icann-resolver/data/
 
 # Handshake chain and syslog under the full-node bind mount.
-data/handshake-full-node/*
-!data/handshake-full-node/.gitkeep
+data/is-this-you-hsd-full-node/*
+!data/is-this-you-hsd-full-node/.gitkeep
