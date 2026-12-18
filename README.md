@@ -281,8 +281,6 @@ docker compose --profile tls-handshake restart easy-nginx
 
 The same host directory is scratch space. The container creates directories there, including `logs` and `htdocs`.
 
-`NGINX_PLAIN_WEB=Y` serves files from `/opt/data/htdocs` and does not load the proxy map. `dkrun` in that repository sets `NGINX_PLAIN_WEB=N`. This compose file leaves the variable unset, so the proxy map is used. No easy-nginx variables are set here, because that README lists none.
-
 ## Volumes
 
 | Mount under `./data` (or `DATA_DIR`) | Container path | Purpose |
