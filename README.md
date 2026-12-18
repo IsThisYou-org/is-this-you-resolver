@@ -84,6 +84,7 @@ handshake-volume-resolver PR #15 is not on `master` yet (`60ed633` on `dev`). It
 
 - Docker Engine with Compose v2
 - For the `handshake` profile, about 80 GB free while the chain first synchronises, on the filesystem that holds the data directory (below). After `hsd-rpc compacttree` the chain is about 43 GB. The `json` and `icann` profiles use very little disk
+- For the `handshake` and `tls-handshake` profiles, at least 2 GB of memory. BIND in `handshake-volume-resolver` uses memory for its cache while running
 - For the `handshake` and `icann` profiles, UDP and TCP port 53 free on the host. The `json` profile does not publish port 53
 - For `handshake` or `tls-handshake`, a local `jamesstevens/is-this-you-hsd-full-node` image until that tag exists on Docker Hub. See [Handshake full node image](#handshake-full-node-image)
 - For `tls-handshake` or `tls-icann`, TCP ports 80 and 443, and a PEM (below)
