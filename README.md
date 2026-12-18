@@ -146,7 +146,7 @@ Host state for every container that needs a disk lives under one directory, `./d
 | `data/is-this-you-icann-resolver` | `is-this-you-icann-resolver` | `/opt/data` |
 | `data/easy-nginx` | `easy-nginx` | `/opt/data` |
 
-To put that whole tree on another disk, set `DATA_DIR` to an absolute host path. Compose reads it when it interpolates the bind mounts. It is not an environment variable inside a container. Copy the committed `data/` tree to the new root first, so `easy-nginx/etc/nginx.input` is still present, then add your PEMs there.
+To put that whole tree on another disk, set `DATA_DIR` to an absolute host path. Compose reads it when it interpolates the bind mounts. It is not an environment variable inside a container. Copy the committed `data/` tree to the new root first, so `easy-nginx/etc/nginx.input` (or `easy-nginx/etc/nginx.yaml`, when that is your config) is still present, then add your PEMs there.
 
 ```bash
 DATA_DIR=/srv/isthisyou docker compose up -d
@@ -195,7 +195,7 @@ Only the JSON API (json-doh-proxy) accepts UTF-8 names in `name=` and converts t
 - host port 8080 → `json-doh-proxy` port 80, the JSON API (every mode)
 - host port 8081 → `handshake-volume-resolver` port 80, binary DoH (`handshake` and `tls-handshake`)
 
-Both are plain HTTP. Limit them to the external shedder, with a security group or the equivalent. The `doh.isthisyou.org` line in `nginx.input` proxies to `172.30.53.20`, which is up in `handshake` and `tls-handshake`.
+Both are plain HTTP. Limit them to the external shedder, with a security group or the equivalent. The shipped `doh.isthisyou.org` proxy goes to `172.30.53.20`, which is up in `handshake` and `tls-handshake`.
 
 ```bash
 docker compose --profile tls-handshake up -d
@@ -204,7 +204,19 @@ docker compose --profile tls-icann up -d
 
 ### Config file
 
-easy-nginx reads `/opt/data/etc/nginx.input`. Compose mounts `data/easy-nginx/` at `/opt/data`, so the file in this repository is `data/easy-nginx/etc/nginx.input`.
+easy-nginx reads one file under `/opt/data/etc/`. Compose mounts `data/easy-nginx/` at `/opt/data`, so on the host the directory is `data/easy-nginx/etc/`.
+
+It looks for `nginx.yaml` first. When that file is present, it is the config.
+
+When `nginx.yaml` is absent, easy-nginx reads `nginx.input`. When both files are present, `nginx.yaml` is the config.
+
+With neither file present, easy-nginx starts with no proxy host names.
+
+This repository ships `data/easy-nginx/etc/nginx.input`. Keep that file, or put `nginx.yaml` in the same directory. The easy-nginx repository is <https://github.com/james-stevens/easy-nginx>.
+
+`172.30.53.30` is `json-doh-proxy`. `172.30.53.20` is `handshake-volume-resolver`. Both listen on port 80. These are the static addresses in `compose.yaml`. If those addresses change, change the config to match. The name `isthisyou.org` is the basename of the PEM.
+
+#### Flat file
 
 Each line is space-separated:
 
@@ -219,7 +231,35 @@ P isthisyou.org http://172.30.53.30/ api.isthisyou.org
 P isthisyou.org http://172.30.53.20/ doh.isthisyou.org
 ```
 
-`172.30.53.30` is `json-doh-proxy` and `172.30.53.20` is `handshake-volume-resolver`. Both listen on port 80, which is what an `http://` URL with no port uses. These addresses are the static addresses in `compose.yaml`. If those addresses change, change these lines to match. The cert name `isthisyou.org` is the basename of the PEM.
+An `http://` URL with no port uses port 80. Extra host names on the same line share that proxy.
+
+#### YAML file
+
+The same two proxies:
+
+```yaml
+proxy:
+  isthisyou.org:
+    api: 172.30.53.30
+    doh: 172.30.53.20
+```
+
+`proxy` means a reverse proxy. `isthisyou.org` is the cert name and the domain suffix. It is the basename of the PEM.
+
+A label with no dot, such as `api`, is the host name `api.isthisyou.org`. The value is the backend address. Write the address on its own. easy-nginx adds `http://`. With no port, the port is 80. With no path, the path is `/`.
+
+Blank lines and lines starting with `#` are skipped.
+
+- A list of addresses load-balances that host name.
+- An address may include a port, for example `172.30.53.20:80`.
+- `addr` is one address, or a list of addresses. It sits under the label.
+- `path` is the path on the backend, for example `/dns/api/v1.0/resolv`. It sits under the label.
+- `also` adds more host names, under the label.
+- In `also`, `.` (a single dot) means the bare domain, `isthisyou.org`.
+- In `also`, a value with no dot gets the domain suffix. A value that contains a dot is the full host name.
+- A label equal to the domain is the bare domain: `isthisyou.org: 172.30.53.30`.
+
+`websock` uses the same shape as `proxy`, and adds WebSocket headers.
 
 ### PEM
 
@@ -231,7 +271,7 @@ data/easy-nginx/pems/isthisyou.org.pem
 
 Inside the container that path is `/opt/data/pems/isthisyou.org.pem`. The file holds the private key and the certificate together. easy-nginx uses that same file as both the certificate and the key. It must be valid for `api.isthisyou.org` and `doh.isthisyou.org`.
 
-Supply `data/easy-nginx/pems/<domain>.pem` on the host. The cert-name field is `<domain>`. Do not commit these files. Each one contains the private key. This repository ignores `data/easy-nginx/pems/*.pem` and any `*.pem` elsewhere. The `pems` directory in git contains only `.gitkeep`.
+Supply `data/easy-nginx/pems/<domain>.pem` on the host. `<domain>` is the cert name in the flat file, and the domain key in YAML. Do not commit these files. Each one contains the private key. This repository ignores `data/easy-nginx/pems/*.pem` and any `*.pem` elsewhere. The `pems` directory in git contains only `.gitkeep`.
 
 Place the file before the first start of the profile. If you add it later:
 
@@ -241,8 +281,6 @@ docker compose --profile tls-handshake restart easy-nginx
 
 The same host directory is scratch space. The container creates directories there, including `logs` and `htdocs`.
 
-`dkrun` in that repository sets `NGINX_PLAIN_WEB=Y`, which serves files from `/opt/data/htdocs` and does not load the proxy map. This compose file leaves that variable unset, so the proxy map is used. No easy-nginx variables are set here, because that README lists none.
-
 ## Volumes
 
 | Mount under `./data` (or `DATA_DIR`) | Container path | Purpose |
@@ -251,7 +289,7 @@ The same host directory is scratch space. The container creates directories ther
 | `ethereum-dns-gateway/` | `/opt/data` | Gateway syslog, in `logs/`. |
 | `handshake-volume-resolver/` | `/opt/data` | Resolver state and syslog. Optional authoritative zones go in `auth_zones/`, one file per zone, file name equal to the zone name. handshake-volume-resolver PR #13 (merge `e7ccf5b`, 11 November 2026) fixed `start_named` so an empty `/opt/data/auth_zones` no longer loads a zone named `*`. The fix reaches Docker Hub `latest` only after that image is rebuilt and pushed. Until the published image includes the fix, create `auth_zones` only when it contains zone files. |
 | `is-this-you-icann-resolver/` | `/opt/data` | Chroot and zone file (`unbound/root.zone`), trust anchor, control socket, and syslog in `logs/`. Profile `icann` only. |
-| `easy-nginx/` | `/opt/data` | easy-nginx scratch space, `etc/nginx.input`, and `pems/`. Profiles `tls-handshake` and `tls-icann` only. |
+| `easy-nginx/` | `/opt/data` | easy-nginx scratch space, `etc/nginx.yaml` or `etc/nginx.input`, and `pems/`. Profiles `tls-handshake` and `tls-icann` only. |
 
 `is-this-you-hsd-full-node` stores the chain in `/opt/data/hsd`. `start_hsd` creates that directory and changes its owner to user `hsd` (uid 850, gid 850), then runs hsd with `su-exec`. The container itself stays root: port 53 is bound as root, and `rd_bit_proxy` then drops to `daemon`. The root filesystem is read-only. `/run` and `/tmp` are symlinks to `/dev/shm`, so Compose sets `shm_size` to 256 MB and adds `NET_BIND_SERVICE`.
 
